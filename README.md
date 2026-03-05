@@ -88,5 +88,6 @@ By default output files are written to `output/`:
 
 ## Notes
 
-- `--fetch-durations` uses `yt-dlp` and is best effort.
+- Duration lookup is automatic (uses `yt-dlp`) when `Time` is blank.
+- Use `--no-fetch-durations` to disable that behavior.
 - If a video duration cannot be fetched (private/unsupported), time stays blank unless present in sheet.

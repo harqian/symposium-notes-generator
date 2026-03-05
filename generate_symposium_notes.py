@@ -85,9 +85,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--base-name", default="symposium_notes")
     parser.add_argument("--include-docx", action="store_true", help="Also write .docx versions")
     parser.add_argument(
-        "--fetch-durations",
+        "--no-fetch-durations",
         action="store_true",
-        help="If time column is empty, try to fetch duration from the video URL using yt-dlp",
+        help="Disable automatic duration lookup for rows with missing time",
     )
 
     parser.add_argument("--order-column", default=None)
@@ -372,7 +372,7 @@ def main() -> int:
         rows = load_sheet_values_via_api(args.sheet_id, args.worksheet, creds)
 
     entries = detect_entries(rows, args)
-    maybe_fill_missing_times(entries, args.fetch_durations)
+    maybe_fill_missing_times(entries, not args.no_fetch_durations)
 
     output_dir = Path(args.output_dir)
 

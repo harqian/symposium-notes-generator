@@ -3,8 +3,7 @@ var CONFIG = {
   SHEET_NAME: '', // leave blank to use first tab
   OUTPUT_FOLDER_ID: '1kOpo0-xQOKB30O3jbVdqbTMSpB9MyEpA', // Symposium Notes folder
   DOC_TITLE_BASE: 'Symposium Notes',
-  CREATE_FORM: true,
-  PHASE: 'both' // '1' | '2' | 'both'
+  CREATE_FORM: true
 };
 
 function generateSymposiumDocs() {
@@ -14,15 +13,9 @@ function generateSymposiumDocs() {
     throw new Error('No usable rows found in sheet.');
   }
 
-  if (CONFIG.PHASE === '1' || CONFIG.PHASE === 'both') {
-    var url1 = createStyledDoc_(entries, false, CONFIG.DOC_TITLE_BASE + ' - Phase 1');
-    Logger.log('Created Google Doc (Phase 1): ' + url1);
-  }
-
-  if (CONFIG.PHASE === '2' || CONFIG.PHASE === 'both') {
-    var url2 = createStyledDoc_(entries, true, CONFIG.DOC_TITLE_BASE + ' - Phase 2');
-    Logger.log('Created Google Doc (Phase 2): ' + url2);
-  }
+  var docTitle = payload.notesTitle || CONFIG.DOC_TITLE_BASE;
+  var docUrl = createStyledDoc_(entries, docTitle);
+  Logger.log('Created Google Doc: ' + docUrl);
 
   if (CONFIG.CREATE_FORM) {
     var formUrl = createSurveyForm_(payload);
@@ -36,7 +29,16 @@ function loadPayload_() {
   if (!sheet) throw new Error('Worksheet not found.');
 
   var values = sheet.getDataRange().getValues();
-  if (values.length < 2) return [];
+  if (values.length < 2) {
+    return {
+      entries: [],
+      notesTitle: '',
+      formTitle: 'Audience survey',
+      gridColumns: [],
+      question1: '',
+      question2: ''
+    };
+  }
 
   var headers = [];
   for (var h = 0; h < values[0].length; h++) {
@@ -50,6 +52,7 @@ function loadPayload_() {
     video: findColumn_(headers, ['video_link', 'video', 'recording', 'recording_link', 'url', 'link', 'video_url']),
     time: findColumn_(headers, ['time', 'duration', 'length', 'video_time']),
     secondary: findColumn_(headers, ['secondary_links', 'secondary_docs', 'secondary_doc_links', 'doc_links', 'resources', 'links', 'survey_links', 'followup_links']),
+    notesTitle: findColumn_(headers, ['notes_title', 'doc_title', 'notes_title_name']),
     formTitle: findColumn_(headers, ['form_title', 'survey_title', 'form_name']),
     gridColumns: findColumn_(headers, ['columns', 'options', 'grid_columns']),
     question1: findColumn_(headers, ['question_1', 'question1', 'q1', 'question_2', 'question2']),
@@ -65,12 +68,29 @@ function loadPayload_() {
   var entries = [];
   var gridColumns = [];
   var gridSeen = {};
+  var notesTitle = '';
   var formTitle = '';
   var question1 = '';
   var question2 = '';
 
   for (var r = 1; r < values.length; r++) {
     var row = values[r];
+
+    // Collect form-related fields from all rows (arbitrary number of options),
+    // not only presenter rows.
+    var colOpt = readCell_(row, idx.gridColumns);
+    if (colOpt) {
+      var colKey = normalizeHeader_(colOpt);
+      if (!gridSeen[colKey]) {
+        gridSeen[colKey] = true;
+        gridColumns.push(colOpt);
+      }
+    }
+    if (!notesTitle) notesTitle = readCell_(row, idx.notesTitle);
+    if (!formTitle) formTitle = readCell_(row, idx.formTitle);
+    if (!question1) question1 = readCell_(row, idx.question1);
+    if (!question2) question2 = readCell_(row, idx.question2);
+
     var presenter = readCell_(row, idx.presenter);
     var topic = readCell_(row, idx.topic) || '(Topic missing)';
     var videoLink = readCell_(row, idx.video);
@@ -86,23 +106,10 @@ function loadPayload_() {
       orderNum: parseOrder_(readCell_(row, idx.order)),
       presenter: presenter || '(Presenter missing)',
       topic: topic,
-      timeText: time || '(missing)',
+      timeText: time || 'time missing',
       videoLink: videoLink,
       secondaryLinks: parseSecondaryLinks_(readCell_(row, idx.secondary))
     });
-
-    var colOpt = readCell_(row, idx.gridColumns);
-    if (colOpt) {
-      var colKey = normalizeHeader_(colOpt);
-      if (!gridSeen[colKey]) {
-        gridSeen[colKey] = true;
-        gridColumns.push(colOpt);
-      }
-    }
-
-    if (!formTitle) formTitle = readCell_(row, idx.formTitle);
-    if (!question1) question1 = readCell_(row, idx.question1);
-    if (!question2) question2 = readCell_(row, idx.question2);
   }
 
   var withOrder = [];
@@ -114,6 +121,7 @@ function loadPayload_() {
   withOrder.sort(function(a, b) { return a.orderNum - b.orderNum; });
   return {
     entries: withOrder.concat(withoutOrder),
+    notesTitle: notesTitle,
     formTitle: formTitle || 'Audience survey',
     gridColumns: gridColumns,
     question1: question1,
@@ -121,17 +129,17 @@ function loadPayload_() {
   };
 }
 
-function createStyledDoc_(entries, includeSecondary, title) {
+function createStyledDoc_(entries, title) {
   var doc = DocumentApp.create(title);
   var body = doc.getBody();
-  body.clear();
+  clearBody_(body);
 
   for (var i = 0; i < entries.length; i++) {
     var entry = entries[i];
-    appendMainEntryLine_(body, entry);
+    appendMainEntryLine_(body, entry, i === 0);
   }
 
-  if (includeSecondary) {
+  if (hasAnySecondaryLinks_(entries)) {
     for (var gap = 0; gap < 3; gap++) body.appendParagraph('');
     appendSecondaryLinksSection_(body, entries);
   }
@@ -145,13 +153,28 @@ function createStyledDoc_(entries, includeSecondary, title) {
   return doc.getUrl();
 }
 
+function clearBody_(body) {
+  while (body.getNumChildren() > 1) {
+    body.removeChild(body.getChild(0));
+  }
+  if (body.getNumChildren() === 1 && body.getChild(0).getType() === DocumentApp.ElementType.PARAGRAPH) {
+    body.getChild(0).asParagraph().setText(' ');
+  }
+}
+
+function hasAnySecondaryLinks_(entries) {
+  for (var i = 0; i < entries.length; i++) {
+    if (entries[i].secondaryLinks && entries[i].secondaryLinks.length) return true;
+  }
+  return false;
+}
+
 function createSurveyForm_(payload) {
   var form = FormApp.create(payload.formTitle || 'Audience survey');
   form.setAllowResponseEdits(false);
-  form.setDescription('The following presentations have caused me to...');
 
   var grid = form.addCheckboxGridItem();
-  grid.setTitle('Untitled Question');
+  grid.setTitle('The following presentations have caused me to...');
   grid.setRows(getPresenterRows_(payload.entries));
   if (payload.gridColumns && payload.gridColumns.length) {
     grid.setColumns(payload.gridColumns);
@@ -205,8 +228,14 @@ function moveFileToFolder_(fileId, folderId) {
   }
 }
 
-function appendMainEntryLine_(body, entry) {
-  var paragraph = body.appendParagraph('');
+function appendMainEntryLine_(body, entry, useFirstParagraph) {
+  var paragraph;
+  if (useFirstParagraph && body.getNumChildren() > 0 && body.getChild(0).getType() === DocumentApp.ElementType.PARAGRAPH) {
+    paragraph = body.getChild(0).asParagraph();
+    paragraph.setText(' ');
+  } else {
+    paragraph = body.appendParagraph('');
+  }
   paragraph.setSpacingAfter(0);
   paragraph.setSpacingBefore(0);
   paragraph.setLineSpacing(1.15);

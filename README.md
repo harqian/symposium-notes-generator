@@ -22,8 +22,7 @@ Run `generateSymposiumDocs`.
 
 It creates:
 
-- `Symposium Notes - Phase 1`
-- `Symposium Notes - Phase 2`
+- `Symposium Notes` Google Doc
 - A Google Form using `form_title`, `columns`, and `question_1/question_2` (also supports `question_2/question_3`)
 
 ## Sheet columns
@@ -33,6 +32,7 @@ Expected headers (aliases supported):
 - `Video Link`
 - `Name(s)`
 - `Description`
+- `notes_title` (optional; doc name)
 - `Order` (optional)
 - `Time` (optional; auto-filled from Drive video metadata when possible)
 - `Secondary Links` (optional; used in Phase 2)

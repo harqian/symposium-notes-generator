@@ -1,93 +1,45 @@
-# Symposium Notes Generator
+# Symposium Notes Generator (Apps Script)
 
-Generates symposium notes docs from a Google Sheet in two phases:
-
-- Phase 1: ordered entries with presenter, topic, time, and video link.
-- Phase 2: same entries with secondary/follow-up links under each item.
+Use Google Apps Script so docs are created as your user account (no service-account Drive limitations).
 
 ## Files
 
-- `generate_symposium_notes.py`: CLI script.
-- `requirements.txt`: Python dependencies.
+- `apps_script/Code.gs`
+- `apps_script/appsscript.json`
 
-## Setup
+## Setup (brief)
 
-```bash
-cd /Users/hq/code/symposium_notes_generator
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-```
-
-## Auth (brief)
-
-Use a Google service account:
-
-1. Enable Google Sheets API in Google Cloud.
-2. Create a service account and JSON key.
-3. Save the key as `service_account.json` in this folder.
-4. Share your sheet with the service account `client_email`.
-
-### Public CSV (optional)
-
-Only works if the sheet/tab is publicly exportable.
+1. Open https://script.new and create a project.
+2. Replace the default `Code.gs` with `apps_script/Code.gs`.
+3. In Project Settings, enable `Show "appsscript.json" manifest file in editor`.
+4. Replace manifest with `apps_script/appsscript.json`.
+5. In Apps Script: `Services` -> add `Drive API` (Advanced Google Services).
+6. In `Code.gs`, update `CONFIG` if needed. `OUTPUT_FOLDER_ID` is already set to your `Symposium Notes` folder.
 
 ## Run
 
-Using your sheet ID:
+Run `generateSymposiumDocs`.
 
-```bash
-python generate_symposium_notes.py \
-  --sheet-id 14e_C84kfyNpRCsFb4VyM8JirPz3P1NqYSpPiXfU0tao \
-  --auth-mode service-account \
-  --service-account-file service_account.json \
-  --presenter-column "Name(s)" \
-  --topic-column "Description" \
-  --video-column "Video Link" \
-  --phase both \
-  --include-docx
-```
+It creates:
 
-If you know your tab name, add `--worksheet "Sheet1"` (or your actual tab name).
+- `Symposium Notes - Phase 1`
+- `Symposium Notes - Phase 2`
 
-## Column detection
+## Sheet columns
 
-The script auto-detects headers and supports common aliases.
+Expected headers (aliases supported):
 
-Expected semantic columns:
+- `Video Link`
+- `Name(s)`
+- `Description`
+- `Order` (optional)
+- `Time` (optional; auto-filled from Drive video metadata when possible)
+- `Secondary Links` (optional; used in Phase 2)
 
-- order
-- presenter names (your `Name(s)` header is supported)
-- topic/description (your `Description` header is supported)
-- video link
-- time/duration (optional)
-- secondary links (optional)
+## Style
 
-If auto-detection misses a column, pass explicit mappings:
+Output now matches your reference PDF style:
 
-```bash
-python generate_symposium_notes.py \
-  --sheet-id 14e_C84kfyNpRCsFb4VyM8JirPz3P1NqYSpPiXfU0tao \
-  --auth-mode service-account \
-  --service-account-file service_account.json \
-  --presenter-column "presenter_names" \
-  --topic-column "topic_description" \
-  --video-column "video_link" \
-  --order-column "order" \
-  --time-column "time" \
-  --secondary-links-column "secondary_links"
-```
-
-## Output
-
-By default output files are written to `output/`:
-
-- `symposium_notes_phase1.md`
-- `symposium_notes_phase2.md`
-- and `.docx` equivalents if `--include-docx` is set.
-
-## Notes
-
-- Duration lookup is automatic (uses `yt-dlp`) when `Time` is blank.
-- Use `--no-fetch-durations` to disable that behavior.
-- If a video duration cannot be fetched (private/unsupported), time stays blank unless present in sheet.
+- Plain white document
+- Linked presenter names followed by plain `(time, description)`
+- Secondary links listed in the lower section

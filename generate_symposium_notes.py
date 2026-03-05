@@ -11,17 +11,19 @@ import argparse
 import csv
 import io
 import re
+import sys
 from dataclasses import dataclass
 from datetime import datetime
-from pathlib import Path
 from typing import Iterable, Sequence
 
 import requests
-from docx import Document
 from google.oauth2 import service_account
 from googleapiclient.discovery import build
+from googleapiclient.errors import HttpError
 
 SHEETS_READ_SCOPE = "https://www.googleapis.com/auth/spreadsheets.readonly"
+DOCS_SCOPE = "https://www.googleapis.com/auth/documents"
+DRIVE_SCOPE = "https://www.googleapis.com/auth/drive"
 DEFAULT_SHEET_ID = "14e_C84kfyNpRCsFb4VyM8JirPz3P1NqYSpPiXfU0tao"
 
 
@@ -81,9 +83,8 @@ def parse_args() -> argparse.Namespace:
     )
 
     parser.add_argument("--phase", choices=["1", "2", "both"], default="both")
-    parser.add_argument("--output-dir", default="output")
-    parser.add_argument("--base-name", default="symposium_notes")
-    parser.add_argument("--include-docx", action="store_true", help="Also write .docx versions")
+    parser.add_argument("--google-doc-title", default="Symposium Notes")
+    parser.add_argument("--google-doc-folder-id", default=None, help="Optional Drive folder ID to move created docs into")
     parser.add_argument(
         "--no-fetch-durations",
         action="store_true",
@@ -179,8 +180,8 @@ def load_public_csv(sheet_id: str, worksheet: str | None) -> list[list[str]]:
     return list(reader)
 
 
-def get_service_account_credentials(service_account_file: str):
-    return service_account.Credentials.from_service_account_file(service_account_file, scopes=[SHEETS_READ_SCOPE])
+def get_service_account_credentials(service_account_file: str, scopes: list[str]):
+    return service_account.Credentials.from_service_account_file(service_account_file, scopes=scopes)
 
 
 def load_sheet_values_via_api(sheet_id: str, worksheet: str | None, creds) -> list[list[str]]:
@@ -268,6 +269,17 @@ def format_duration(total_seconds: int) -> str:
     return f"{minutes}:{seconds:02d}"
 
 
+class _YtDlpNoopLogger:
+    def debug(self, _msg: str) -> None:
+        return
+
+    def warning(self, _msg: str) -> None:
+        return
+
+    def error(self, _msg: str) -> None:
+        return
+
+
 def fetch_duration_text(url: str) -> str:
     try:
         import yt_dlp  # lazy import
@@ -279,6 +291,7 @@ def fetch_duration_text(url: str) -> str:
         "no_warnings": True,
         "noplaylist": True,
         "extract_flat": False,
+        "logger": _YtDlpNoopLogger(),
     }
     with yt_dlp.YoutubeDL(options) as ydl:
         info = ydl.extract_info(url, download=False)
@@ -302,53 +315,120 @@ def maybe_fill_missing_times(entries: Iterable[Entry], fetch_durations: bool) ->
             entry.time_text = ""
 
 
-def write_markdown(entries: list[Entry], path: Path, include_secondary: bool) -> None:
+def build_google_doc_text(entries: list[Entry], include_secondary: bool) -> tuple[str, int, int]:
     generated_at = datetime.now().strftime("%Y-%m-%d %H:%M")
-    lines = ["# Symposium Notes", "", f"Generated: {generated_at}", ""]
+    lines = [
+        "PDF",
+        "",
+        "SYMPOSIUM NOTES",
+        f"Generated: {generated_at}",
+        "",
+    ]
 
     for i, entry in enumerate(entries, start=1):
-        title = f"{i}. {entry.presenter}"
-        if entry.topic:
-            title += f" - {entry.topic}"
-        lines.append(title)
-        lines.append(f"- Time: {entry.time_text or '(missing)'}")
-        lines.append(f"- Video: {entry.video_link}")
+        lines.append(f"{i:02d}  {entry.presenter.upper()}")
+        lines.append(f"    {entry.topic}")
+        lines.append(f"    TIME: {entry.time_text or '(missing)'}")
+        lines.append(f"    VIDEO: {entry.video_link}")
         if include_secondary:
             if entry.secondary_links:
-                lines.append("- Secondary links:")
+                lines.append("    SECONDARY:")
                 for link in entry.secondary_links:
-                    lines.append(f"  - {link}")
+                    lines.append(f"      {link}")
             else:
-                lines.append("- Secondary links: (none)")
+                lines.append("    SECONDARY: (none)")
         lines.append("")
 
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("\n".join(lines), encoding="utf-8")
+    text = "\n".join(lines) + "\n"
+    pdf_end = 1 + len("PDF")
+    body_start = text.find("SYMPOSIUM NOTES")
+    body_start_index = 1 + (body_start if body_start >= 0 else len("PDF") + 2)
+    return text, pdf_end, body_start_index
 
 
-def write_docx(entries: list[Entry], path: Path, include_secondary: bool) -> None:
-    document = Document()
-    document.add_heading("Symposium Notes", level=1)
-    document.add_paragraph(f"Generated: {datetime.now().strftime('%Y-%m-%d %H:%M')}")
+def create_google_doc(
+    docs_service,
+    drive_service,
+    title: str,
+    entries: list[Entry],
+    include_secondary: bool,
+    folder_id: str | None,
+) -> str:
+    create_body = {"name": title, "mimeType": "application/vnd.google-apps.document"}
+    if folder_id:
+        create_body["parents"] = [folder_id]
+    created_file = (
+        drive_service.files()
+        .create(body=create_body, fields="id, webViewLink", supportsAllDrives=True)
+        .execute()
+    )
+    document_id = created_file["id"]
 
-    for i, entry in enumerate(entries, start=1):
-        header = f"{i}. {entry.presenter}"
-        if entry.topic:
-            header += f" - {entry.topic}"
-        document.add_paragraph(header, style="Heading 2")
-        document.add_paragraph(f"Time: {entry.time_text or '(missing)'}")
-        document.add_paragraph(f"Video: {entry.video_link}")
+    text, pdf_end, body_start = build_google_doc_text(entries, include_secondary)
+    full_end = 1 + len(text)
 
-        if include_secondary:
-            document.add_paragraph("Secondary links:")
-            if entry.secondary_links:
-                for link in entry.secondary_links:
-                    document.add_paragraph(link, style="List Bullet")
-            else:
-                document.add_paragraph("(none)", style="List Bullet")
+    requests_payload = [
+        {"insertText": {"location": {"index": 1}, "text": text}},
+        {
+            "updateTextStyle": {
+                "range": {"startIndex": 1, "endIndex": full_end},
+                "textStyle": {
+                    "weightedFontFamily": {"fontFamily": "Arial"},
+                    "fontSize": {"magnitude": 11, "unit": "PT"},
+                    "foregroundColor": {"color": {"rgbColor": {"red": 0.67, "green": 0.67, "blue": 0.67}}},
+                    "bold": False,
+                },
+                "fields": "weightedFontFamily,fontSize,foregroundColor,bold",
+            }
+        },
+        {
+            "updateParagraphStyle": {
+                "range": {"startIndex": 1, "endIndex": pdf_end + 1},
+                "paragraphStyle": {"alignment": "CENTER"},
+                "fields": "alignment",
+            }
+        },
+        {
+            "updateTextStyle": {
+                "range": {"startIndex": 1, "endIndex": pdf_end},
+                "textStyle": {
+                    "fontSize": {"magnitude": 72, "unit": "PT"},
+                    "foregroundColor": {"color": {"rgbColor": {"red": 0.67, "green": 0.67, "blue": 0.67}}},
+                },
+                "fields": "fontSize,foregroundColor",
+            }
+        },
+        {
+            "updateTextStyle": {
+                "range": {"startIndex": body_start, "endIndex": min(body_start + len("SYMPOSIUM NOTES"), full_end)},
+                "textStyle": {"bold": True, "fontSize": {"magnitude": 14, "unit": "PT"}},
+                "fields": "bold,fontSize",
+            }
+        },
+    ]
 
-    path.parent.mkdir(parents=True, exist_ok=True)
-    document.save(path)
+    docs_service.documents().batchUpdate(documentId=document_id, body={"requests": requests_payload}).execute()
+
+    return created_file.get("webViewLink") or f"https://docs.google.com/document/d/{document_id}/edit"
+
+
+def validate_shared_drive_folder(drive_service, folder_id: str) -> None:
+    folder = (
+        drive_service.files()
+        .get(
+            fileId=folder_id,
+            fields="id,mimeType,driveId,name",
+            supportsAllDrives=True,
+        )
+        .execute()
+    )
+    if folder.get("mimeType") != "application/vnd.google-apps.folder":
+        raise RuntimeError("The provided --google-doc-folder-id is not a folder.")
+    if not folder.get("driveId"):
+        raise RuntimeError(
+            "The provided folder is not in a Shared Drive. "
+            "Use a folder created inside a Shared Drive and pass that folder ID."
+        )
 
 
 def parse_sheet_id_from_url(maybe_url: str) -> str:
@@ -365,26 +445,31 @@ def main() -> int:
     args = parse_args()
     args.sheet_id = parse_sheet_id_from_url(args.sheet_id)
 
+    creds = get_service_account_credentials(args.service_account_file, [SHEETS_READ_SCOPE, DOCS_SCOPE, DRIVE_SCOPE])
+
     if args.auth_mode == "public-csv":
         rows = load_public_csv(args.sheet_id, args.worksheet)
     else:
-        creds = get_service_account_credentials(args.service_account_file)
         rows = load_sheet_values_via_api(args.sheet_id, args.worksheet, creds)
 
     entries = detect_entries(rows, args)
     maybe_fill_missing_times(entries, not args.no_fetch_durations)
-
-    output_dir = Path(args.output_dir)
+    docs_service = build("docs", "v1", credentials=creds)
+    drive_service = build("drive", "v3", credentials=creds)
+    if args.google_doc_folder_id:
+        validate_shared_drive_folder(drive_service, args.google_doc_folder_id)
 
     def emit_for_phase(phase: str, include_secondary: bool):
-        md_path = output_dir / f"{args.base_name}_phase{phase}.md"
-        write_markdown(entries, md_path, include_secondary=include_secondary)
-        print(f"Wrote {md_path}")
-
-        if args.include_docx:
-            docx_path = output_dir / f"{args.base_name}_phase{phase}.docx"
-            write_docx(entries, docx_path, include_secondary=include_secondary)
-            print(f"Wrote {docx_path}")
+        doc_title = f"{args.google_doc_title} - Phase {phase}"
+        doc_url = create_google_doc(
+            docs_service=docs_service,
+            drive_service=drive_service,
+            title=doc_title,
+            entries=entries,
+            include_secondary=include_secondary,
+            folder_id=args.google_doc_folder_id,
+        )
+        print(f"Created Google Doc: {doc_url}")
 
     if args.phase in ("1", "both"):
         emit_for_phase("1", include_secondary=False)
@@ -397,5 +482,42 @@ def main() -> int:
 if __name__ == "__main__":
     try:
         raise SystemExit(main())
+    except HttpError as exc:
+        if "docs.googleapis.com" in str(exc) and "SERVICE_DISABLED" in str(exc):
+            print(
+                "Google Docs API is disabled for the service account project. "
+                "Enable it in Google Cloud, wait a minute, then rerun.",
+                file=sys.stderr,
+            )
+            raise SystemExit(1)
+        if "storageQuotaExceeded" in str(exc) or "Drive storage quota has been exceeded" in str(exc):
+            print(
+                "Service accounts usually cannot store files in My Drive. "
+                "Use a Shared Drive folder and rerun with --google-doc-folder-id <folder_id>.",
+                file=sys.stderr,
+            )
+            raise SystemExit(1)
+        if "The caller does not have permission" in str(exc):
+            print(
+                "Service account cannot create docs in its default Drive context. "
+                "Create/use a shared Drive folder, share it with the service account as Content manager, "
+                "then rerun with --google-doc-folder-id <folder_id>.",
+                file=sys.stderr,
+            )
+            raise SystemExit(1)
+        raise
+    except Exception as exc:
+        text = str(exc)
+        if "storageQuotaExceeded" in text or "Drive storage quota has been exceeded" in text:
+            print(
+                "Service accounts usually cannot store files in My Drive. "
+                "Use a Shared Drive folder and rerun with --google-doc-folder-id <folder_id>.",
+                file=sys.stderr,
+            )
+            raise SystemExit(1)
+        if "not in a Shared Drive" in text:
+            print(text, file=sys.stderr)
+            raise SystemExit(1)
+        raise
     except KeyboardInterrupt:
         raise SystemExit(130)

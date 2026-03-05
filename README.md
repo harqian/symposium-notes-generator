@@ -24,6 +24,7 @@ It creates:
 
 - `Symposium Notes - Phase 1`
 - `Symposium Notes - Phase 2`
+- A Google Form using `form_title`, `columns`, and `question_1/question_2` (also supports `question_2/question_3`)
 
 ## Sheet columns
 

@@ -3,11 +3,13 @@ var CONFIG = {
   SHEET_NAME: '', // leave blank to use first tab
   OUTPUT_FOLDER_ID: '1kOpo0-xQOKB30O3jbVdqbTMSpB9MyEpA', // Symposium Notes folder
   DOC_TITLE_BASE: 'Symposium Notes',
+  CREATE_FORM: true,
   PHASE: 'both' // '1' | '2' | 'both'
 };
 
 function generateSymposiumDocs() {
-  var entries = loadEntries_();
+  var payload = loadPayload_();
+  var entries = payload.entries;
   if (!entries.length) {
     throw new Error('No usable rows found in sheet.');
   }
@@ -21,9 +23,14 @@ function generateSymposiumDocs() {
     var url2 = createStyledDoc_(entries, true, CONFIG.DOC_TITLE_BASE + ' - Phase 2');
     Logger.log('Created Google Doc (Phase 2): ' + url2);
   }
+
+  if (CONFIG.CREATE_FORM) {
+    var formUrl = createSurveyForm_(payload);
+    Logger.log('Created Google Form: ' + formUrl);
+  }
 }
 
-function loadEntries_() {
+function loadPayload_() {
   var ss = SpreadsheetApp.openById(CONFIG.SHEET_ID);
   var sheet = CONFIG.SHEET_NAME ? ss.getSheetByName(CONFIG.SHEET_NAME) : ss.getSheets()[0];
   if (!sheet) throw new Error('Worksheet not found.');
@@ -42,13 +49,26 @@ function loadEntries_() {
     topic: findColumn_(headers, ['topic_description', 'topic', 'title', 'description', 'session']),
     video: findColumn_(headers, ['video_link', 'video', 'recording', 'recording_link', 'url', 'link', 'video_url']),
     time: findColumn_(headers, ['time', 'duration', 'length', 'video_time']),
-    secondary: findColumn_(headers, ['secondary_links', 'secondary_docs', 'secondary_doc_links', 'doc_links', 'resources', 'links', 'survey_links', 'followup_links'])
+    secondary: findColumn_(headers, ['secondary_links', 'secondary_docs', 'secondary_doc_links', 'doc_links', 'resources', 'links', 'survey_links', 'followup_links']),
+    formTitle: findColumn_(headers, ['form_title', 'survey_title', 'form_name']),
+    gridColumns: findColumn_(headers, ['columns', 'options', 'grid_columns']),
+    question1: findColumn_(headers, ['question_1', 'question1', 'q1', 'question_2', 'question2']),
+    question2: findColumn_(headers, ['question_2', 'question2', 'q2', 'question_3', 'question3', 'q3'])
   };
+  if (idx.question2 === idx.question1) {
+    idx.question2 = findColumnExcluding_(headers, ['question_3', 'question3', 'q3', 'question_2', 'question2', 'q2'], idx.question1);
+  }
 
   if (idx.presenter === -1) throw new Error('Could not infer presenter column.');
   if (idx.video === -1) throw new Error('Could not infer video column.');
 
   var entries = [];
+  var gridColumns = [];
+  var gridSeen = {};
+  var formTitle = '';
+  var question1 = '';
+  var question2 = '';
+
   for (var r = 1; r < values.length; r++) {
     var row = values[r];
     var presenter = readCell_(row, idx.presenter);
@@ -70,6 +90,19 @@ function loadEntries_() {
       videoLink: videoLink,
       secondaryLinks: parseSecondaryLinks_(readCell_(row, idx.secondary))
     });
+
+    var colOpt = readCell_(row, idx.gridColumns);
+    if (colOpt) {
+      var colKey = normalizeHeader_(colOpt);
+      if (!gridSeen[colKey]) {
+        gridSeen[colKey] = true;
+        gridColumns.push(colOpt);
+      }
+    }
+
+    if (!formTitle) formTitle = readCell_(row, idx.formTitle);
+    if (!question1) question1 = readCell_(row, idx.question1);
+    if (!question2) question2 = readCell_(row, idx.question2);
   }
 
   var withOrder = [];
@@ -79,16 +112,19 @@ function loadEntries_() {
     else withOrder.push(entries[i]);
   }
   withOrder.sort(function(a, b) { return a.orderNum - b.orderNum; });
-  return withOrder.concat(withoutOrder);
+  return {
+    entries: withOrder.concat(withoutOrder),
+    formTitle: formTitle || 'Audience survey',
+    gridColumns: gridColumns,
+    question1: question1,
+    question2: question2
+  };
 }
 
 function createStyledDoc_(entries, includeSecondary, title) {
   var doc = DocumentApp.create(title);
   var body = doc.getBody();
   body.clear();
-
-  // Match reference style: simple list with extra top spacing.
-  for (var pre = 0; pre < 4; pre++) body.appendParagraph('');
 
   for (var i = 0; i < entries.length; i++) {
     var entry = entries[i];
@@ -103,13 +139,70 @@ function createStyledDoc_(entries, includeSecondary, title) {
   doc.saveAndClose();
 
   if (CONFIG.OUTPUT_FOLDER_ID) {
-    var file = DriveApp.getFileById(doc.getId());
-    var folder = DriveApp.getFolderById(CONFIG.OUTPUT_FOLDER_ID);
-    folder.addFile(file);
-    DriveApp.getRootFolder().removeFile(file);
+    moveFileToFolder_(doc.getId(), CONFIG.OUTPUT_FOLDER_ID);
   }
 
   return doc.getUrl();
+}
+
+function createSurveyForm_(payload) {
+  var form = FormApp.create(payload.formTitle || 'Audience survey');
+  form.setAllowResponseEdits(false);
+  form.setDescription('The following presentations have caused me to...');
+
+  var grid = form.addCheckboxGridItem();
+  grid.setTitle('Untitled Question');
+  grid.setRows(getPresenterRows_(payload.entries));
+  if (payload.gridColumns && payload.gridColumns.length) {
+    grid.setColumns(payload.gridColumns);
+  } else {
+    grid.setColumns([
+      'question a prior belief',
+      'talk to someone else',
+      'look for other resources',
+      'see new connections'
+    ]);
+  }
+  grid.setRequired(false);
+
+  if (payload.question1) {
+    form.addParagraphTextItem().setTitle(payload.question1).setRequired(false);
+  }
+  if (payload.question2 && payload.question2 !== payload.question1) {
+    form.addParagraphTextItem().setTitle(payload.question2).setRequired(false);
+  }
+
+  if (CONFIG.OUTPUT_FOLDER_ID) {
+    moveFileToFolder_(form.getId(), CONFIG.OUTPUT_FOLDER_ID);
+  }
+
+  return form.getEditUrl();
+}
+
+function getPresenterRows_(entries) {
+  var seen = {};
+  var rows = [];
+  for (var i = 0; i < entries.length; i++) {
+    var name = entries[i].presenter;
+    var key = normalizeHeader_(name);
+    if (!name) continue;
+    if (!seen[key]) {
+      seen[key] = true;
+      rows.push(name);
+    }
+  }
+  return rows;
+}
+
+function moveFileToFolder_(fileId, folderId) {
+  var file = DriveApp.getFileById(fileId);
+  var folder = DriveApp.getFolderById(folderId);
+  folder.addFile(file);
+  try {
+    DriveApp.getRootFolder().removeFile(file);
+  } catch (err) {
+    // file may not be in root
+  }
 }
 
 function appendMainEntryLine_(body, entry) {
@@ -189,6 +282,18 @@ function findColumn_(headers, aliases) {
   var normalizedAliases = [];
   for (var i = 0; i < aliases.length; i++) normalizedAliases.push(normalizeHeader_(aliases[i]));
   for (var h = 0; h < headers.length; h++) {
+    for (var a = 0; a < normalizedAliases.length; a++) {
+      if (headers[h] === normalizedAliases[a]) return h;
+    }
+  }
+  return -1;
+}
+
+function findColumnExcluding_(headers, aliases, excludedIndex) {
+  var normalizedAliases = [];
+  for (var i = 0; i < aliases.length; i++) normalizedAliases.push(normalizeHeader_(aliases[i]));
+  for (var h = 0; h < headers.length; h++) {
+    if (h === excludedIndex) continue;
     for (var a = 0; a < normalizedAliases.length; a++) {
       if (headers[h] === normalizedAliases[a]) return h;
     }

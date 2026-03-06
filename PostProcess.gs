@@ -519,8 +519,9 @@ function appendFreeResponseSection_(body, sectionTitle, responses) {
     var response = String(responses[i] || '').replace(/^\s+|\s+$/g, '');
     if (!response) continue;
     hasResponse = true;
-    var p = body.appendParagraph(response);
-    p.editAsText().setFontFamily('Arial').setFontSize(11);
+    var item = body.appendListItem(response);
+    item.setGlyphType(DocumentApp.GlyphType.BULLET);
+    item.editAsText().setFontFamily('Arial').setFontSize(11);
   }
 
   if (!hasResponse) {

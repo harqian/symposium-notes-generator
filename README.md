@@ -1,54 +1,71 @@
-# Symposium Notes Generator (Apps Script)
+# Symposium Notes Generator (Google Apps Script)
 
-Use Google Apps Script so docs are created as your user account (no service-account Drive limitations).
+This repository is Apps Script-first. The primary workflow runs inside Google Apps Script and generates Google Docs/Forms/Sheets directly in Drive.
 
-## Files
+## Repository Layout
 
-- `apps_script/Code.gs`
-- `apps_script/appsscript.json`
+- `Code.gs`: main generator (`generateSymposiumDocs`)
+- `PostProcess.gs`: post-process workflow (`postProcessSymposiumLinksAndSurveySummary`)
+- `appsscript.json`: manifest and OAuth scopes
+- `plans/`: implementation plans and phase tracking
 
-## Setup (brief)
+## Setup
 
 1. Open https://script.new and create a project.
-2. Replace the default `Code.gs` with `apps_script/Code.gs`.
-3. In Project Settings, enable `Show "appsscript.json" manifest file in editor`.
-4. Replace manifest with `apps_script/appsscript.json`.
-5. In Apps Script: `Services` -> add `Drive API` (Advanced Google Services).
-6. In `Code.gs`, update `CONFIG` if needed. `OUTPUT_FOLDER_ID` is already set to your `Symposium Notes` folder.
+2. Replace default `Code.gs` with this repo's `Code.gs`.
+3. Add `PostProcess.gs` as a second script file.
+4. In Project Settings, enable `Show "appsscript.json" manifest file in editor`.
+5. Replace manifest with this repo's `appsscript.json`.
+6. In Apps Script `Services`, add `Drive API` (Advanced Google Services).
+7. In `Code.gs`, confirm `CONFIG` values (`SHEET_ID`, optional `SHEET_NAME`, `OUTPUT_FOLDER_ID`).
 
-## Run
+## Run Workflow
 
-Run `generateSymposiumDocs`.
+1. Run `generateSymposiumDocs()`.
+2. Run `postProcessSymposiumLinksAndSurveySummary()`.
 
-It creates:
+## What Step 1 Does (`generateSymposiumDocs`)
 
-- `Symposium Notes` Google Doc
-- A Google Form using `form_title`, `columns`, and `question_1/question_2` (also supports `question_2/question_3`)
-- A new Google Sheet linked as the Form response destination
+- Creates a Symposium Notes Google Doc from presenter rows.
+- Optionally creates a Google Form and linked response spreadsheet.
+- Moves generated files to `OUTPUT_FOLDER_ID`.
+- Persists artifact URLs into `Meta` sheet in the same control spreadsheet:
+  - `source_doc_url`
+  - `form_url`
+  - `form_edit_url`
+  - `response_sheet_url`
+  - `last_generated_at`
 
-`generateSymposiumDocs()` now returns:
+## What Step 2 Does (`postProcessSymposiumLinksAndSurveySummary`)
 
-- `docUrl`
-- `formUrl` (published URL)
-- `formEditUrl`
-- `sheetUrl` (linked response sheet)
+- Reads link labels from row 2 and URLs from row 3 for columns:
+  - `link_1`
+  - `form_link`
+  - `sheets_link`
+- Reads `source_doc_url` from `Meta` sheet.
+- Builds a new survey summary doc from the response spreadsheet URL in `sheets_link` row 3.
+- Writes a managed links block to the absolute end of the source notes doc.
+- Replaces prior managed block on rerun using markers:
+  - `--- AUTO LINKS START ---`
+  - `--- AUTO LINKS END ---`
 
-## Sheet columns
+The appended links are:
+1. `link_1` label -> `link_1` row-3 URL
+2. `form_link` label -> `form_link` row-3 URL
+3. `sheets_link` label -> newly created survey summary doc URL
 
-Expected headers (aliases supported):
+## Expected Control Sheet Inputs
 
-- `Video Link`
-- `Name(s)`
-- `Description`
-- `notes_title` (optional; doc name)
-- `Order` (optional)
-- `Time` (optional; auto-filled from Drive video metadata when possible)
-- `Secondary Links` (optional; used in Phase 2)
+Headers (row 1) use alias matching for core generator fields. Post-process specifically requires:
+- `link_1`
+- `form_link`
+- `sheets_link`
 
-## Style
+For those three columns:
+- Row 2: display label text
+- Row 3: destination URL
 
-Output now matches your reference PDF style:
+## Notes
 
-- Plain white document
-- Linked presenter names followed by plain `(time, description)`
-- Secondary links listed in the lower section
+- Manifest requires Sheets write scope: `https://www.googleapis.com/auth/spreadsheets`.
+- If `Meta.source_doc_url` is missing, run `generateSymposiumDocs()` first.

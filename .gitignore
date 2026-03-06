@@ -1,13 +1,9 @@
-# Python-generated files
-__pycache__/
-*.py[oc]
-build/
-dist/
-wheels/
-*.egg-info
-
-# Virtual environments
-.venv
-service_account.json
+# Local credentials
 credentials.json
-output
+service_account.json
+
+# Local output artifacts
+output/
+
+# Editor/system noise
+.DS_Store

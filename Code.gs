@@ -238,6 +238,8 @@ function hasAnySecondaryLinks_(entries) {
 
 function createSurveyForm_(payload, docTitle) {
   var form = FormApp.create(payload.formTitle || 'Audience survey');
+  form.setCollectEmail(true);
+  form.setLimitOneResponsePerUser(false);
   form.setAllowResponseEdits(false);
 
   var grid = form.addCheckboxGridItem();

@@ -17,10 +17,25 @@ function generateSymposiumDocs() {
   var docUrl = createStyledDoc_(entries, docTitle);
   Logger.log('Created Google Doc: ' + docUrl);
 
+  var formUrl = '';
+  var formEditUrl = '';
+  var sheetUrl = '';
   if (CONFIG.CREATE_FORM) {
-    var formUrl = createSurveyForm_(payload);
-    Logger.log('Created Google Form: ' + formUrl);
+    var formResult = createSurveyForm_(payload, docTitle);
+    formUrl = formResult.formUrl;
+    formEditUrl = formResult.formEditUrl;
+    sheetUrl = formResult.sheetUrl;
+    Logger.log('Created Google Form (published URL): ' + formUrl);
+    Logger.log('Created Google Form (edit URL): ' + formEditUrl);
+    Logger.log('Linked response sheet: ' + sheetUrl);
   }
+
+  return {
+    docUrl: docUrl,
+    formUrl: formUrl,
+    formEditUrl: formEditUrl,
+    sheetUrl: sheetUrl
+  };
 }
 
 function loadPayload_() {
@@ -169,7 +184,7 @@ function hasAnySecondaryLinks_(entries) {
   return false;
 }
 
-function createSurveyForm_(payload) {
+function createSurveyForm_(payload, docTitle) {
   var form = FormApp.create(payload.formTitle || 'Audience survey');
   form.setAllowResponseEdits(false);
 
@@ -195,11 +210,20 @@ function createSurveyForm_(payload) {
     form.addParagraphTextItem().setTitle(payload.question2).setRequired(false);
   }
 
+  var responseSheetName = (docTitle || payload.formTitle || 'Audience survey') + ' - Responses';
+  var responseSheet = SpreadsheetApp.create(responseSheetName);
+  form.setDestination(FormApp.DestinationType.SPREADSHEET, responseSheet.getId());
+
   if (CONFIG.OUTPUT_FOLDER_ID) {
     moveFileToFolder_(form.getId(), CONFIG.OUTPUT_FOLDER_ID);
+    moveFileToFolder_(responseSheet.getId(), CONFIG.OUTPUT_FOLDER_ID);
   }
 
-  return form.getEditUrl();
+  return {
+    formUrl: form.getPublishedUrl(),
+    formEditUrl: form.getEditUrl(),
+    sheetUrl: responseSheet.getUrl()
+  };
 }
 
 function getPresenterRows_(entries) {

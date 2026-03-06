@@ -24,6 +24,14 @@ It creates:
 
 - `Symposium Notes` Google Doc
 - A Google Form using `form_title`, `columns`, and `question_1/question_2` (also supports `question_2/question_3`)
+- A new Google Sheet linked as the Form response destination
+
+`generateSymposiumDocs()` now returns:
+
+- `docUrl`
+- `formUrl` (published URL)
+- `formEditUrl`
+- `sheetUrl` (linked response sheet)
 
 ## Sheet columns
 

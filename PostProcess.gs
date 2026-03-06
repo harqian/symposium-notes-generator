@@ -68,18 +68,73 @@ function postProcessSymposiumLinksAndSurveySummary() {
 function replaceManagedLinksBlock_(body, linkItems) {
   var markers = findManagedLinksMarkers_(body);
   if (markers.startIndex !== -1 && markers.endIndex !== -1) {
-    for (var i = markers.endIndex; i >= markers.startIndex; i--) {
-      body.removeChild(body.getChild(i));
-    }
+    removeBodyRangeSafely_(body, markers.startIndex, markers.endIndex);
   }
 
-  body.appendParagraph('');
+  ensureSingleBlankSeparatorAtEnd_(body);
 
   appendManagedMarkerParagraph_(body, AUTO_LINKS_START_MARKER);
   for (var li = 0; li < linkItems.length; li++) {
     appendHyperlinkLine_(body, linkItems[li].label, linkItems[li].url);
   }
   appendManagedMarkerParagraph_(body, AUTO_LINKS_END_MARKER);
+}
+
+function removeBodyRangeSafely_(body, startIndex, endIndex) {
+  for (var i = endIndex; i >= startIndex; i--) {
+    var child = body.getChild(i);
+    if (
+      isParagraphLikeElement_(child) &&
+      countParagraphLikeChildren_(body) <= 1
+    ) {
+      clearElementText_(child);
+      continue;
+    }
+    try {
+      body.removeChild(child);
+    } catch (err) {
+      if (String(err).indexOf("Can't remove the last paragraph in a document section.") !== -1) {
+        clearElementText_(child);
+        continue;
+      }
+      throw err;
+    }
+  }
+}
+
+function countParagraphLikeChildren_(body) {
+  var count = 0;
+  for (var i = 0; i < body.getNumChildren(); i++) {
+    if (isParagraphLikeElement_(body.getChild(i))) {
+      count++;
+    }
+  }
+  return count;
+}
+
+function isParagraphLikeElement_(element) {
+  var type = element.getType();
+  return type === DocumentApp.ElementType.PARAGRAPH || type === DocumentApp.ElementType.LIST_ITEM;
+}
+
+function clearElementText_(element) {
+  var type = element.getType();
+  if (type === DocumentApp.ElementType.PARAGRAPH) {
+    element.asParagraph().setText(' ');
+    return;
+  }
+  if (type === DocumentApp.ElementType.LIST_ITEM) {
+    element.asListItem().setText(' ');
+  }
+}
+
+function ensureSingleBlankSeparatorAtEnd_(body) {
+  var last = body.getChild(body.getNumChildren() - 1);
+  if (last.getType() === DocumentApp.ElementType.PARAGRAPH) {
+    var text = String(last.asParagraph().getText() || '').replace(/^\s+|\s+$/g, '');
+    if (!text) return;
+  }
+  body.appendParagraph('');
 }
 
 function appendManagedMarkerParagraph_(body, textValue) {
@@ -163,13 +218,23 @@ function loadPostProcessLinkInputs_(ss) {
 
   var labels = sheet.getRange(2, 1, 1, sheet.getLastColumn()).getValues()[0];
   var urls = sheet.getRange(3, 1, 1, sheet.getLastColumn()).getValues()[0];
+  var metaFormUrl = getMetaValue_(ss, 'form_url');
+  var metaResponseSheetUrl = getMetaValue_(ss, 'response_sheet_url');
 
   var link1Label = readRequiredCellByColumn_(labels, link1Idx, 'link_1 label (row 2)');
   var link1Url = readRequiredCellByColumn_(urls, link1Idx, 'link_1 URL (row 3)');
   var formLabel = readRequiredCellByColumn_(labels, formIdx, 'form_link label (row 2)');
-  var formUrl = readRequiredCellByColumn_(urls, formIdx, 'form_link URL (row 3)');
+  var formUrl = resolveRequiredUrl_(
+    metaFormUrl,
+    readOptionalCellByColumn_(urls, formIdx),
+    'form_link URL'
+  );
   var sheetsLabel = readRequiredCellByColumn_(labels, sheetsIdx, 'sheets_link label (row 2)');
-  var sheetsUrl = readRequiredCellByColumn_(urls, sheetsIdx, 'sheets_link URL (row 3)');
+  var sheetsUrl = resolveRequiredUrl_(
+    metaResponseSheetUrl,
+    readOptionalCellByColumn_(urls, sheetsIdx),
+    'sheets_link URL'
+  );
 
   return {
     link1Label: link1Label,
@@ -191,12 +256,26 @@ function findRequiredColumn_(normalizedHeaders, requiredHeaderName) {
 }
 
 function readRequiredCellByColumn_(rowValues, columnIndex, label) {
-  var raw = columnIndex >= 0 && columnIndex < rowValues.length ? rowValues[columnIndex] : '';
-  var value = String(raw === null || raw === undefined ? '' : raw).replace(/^\s+|\s+$/g, '');
+  var value = readOptionalCellByColumn_(rowValues, columnIndex);
   if (!value) {
     throw new Error('Missing required value for ' + label + '.');
   }
   return value;
+}
+
+function readOptionalCellByColumn_(rowValues, columnIndex) {
+  var raw = columnIndex >= 0 && columnIndex < rowValues.length ? rowValues[columnIndex] : '';
+  return String(raw === null || raw === undefined ? '' : raw).replace(/^\s+|\s+$/g, '');
+}
+
+function resolveRequiredUrl_(primaryUrl, fallbackUrl, label) {
+  var primary = String(primaryUrl || '').replace(/^\s+|\s+$/g, '');
+  if (primary) return primary;
+
+  var fallback = String(fallbackUrl || '').replace(/^\s+|\s+$/g, '');
+  if (fallback) return fallback;
+
+  throw new Error('Missing required value for ' + label + '. Provide it in Meta first, or row 3 fallback.');
 }
 
 function getMetaValue_(ss, key) {

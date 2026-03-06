@@ -243,16 +243,8 @@ function createSurveyForm_(payload, docTitle) {
   var grid = form.addCheckboxGridItem();
   grid.setTitle('The following presentations have caused me to...');
   grid.setRows(getPresenterRows_(payload.entries));
-  if (payload.gridColumns && payload.gridColumns.length) {
-    grid.setColumns(payload.gridColumns);
-  } else {
-    grid.setColumns([
-      'question a prior belief',
-      'talk to someone else',
-      'look for other resources',
-      'see new connections'
-    ]);
-  }
+  var surveyOptions = requireSurveyGridOptions_(payload.gridColumns, 'createSurveyForm_');
+  grid.setColumns(surveyOptions);
   grid.setRequired(false);
 
   if (payload.question1) {
@@ -276,6 +268,22 @@ function createSurveyForm_(payload, docTitle) {
     formEditUrl: form.getEditUrl(),
     sheetUrl: responseSheet.getUrl()
   };
+}
+
+function requireSurveyGridOptions_(gridColumns, contextLabel) {
+  var options = [];
+  for (var i = 0; i < (gridColumns || []).length; i++) {
+    var value = String(gridColumns[i] || '').replace(/^\s+|\s+$/g, '');
+    if (value) options.push(value);
+  }
+  if (!options.length) {
+    var context = contextLabel ? ' in ' + contextLabel : '';
+    throw new Error(
+      'Missing survey options' + context +
+      '. Populate the control-sheet \"columns\" values before running.'
+    );
+  }
+  return options;
 }
 
 function getPresenterRows_(entries) {

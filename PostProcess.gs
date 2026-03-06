@@ -16,9 +16,7 @@ function postProcessSymposiumLinksAndSurveySummary() {
   }
 
   var payload = loadPayload_();
-  var optionOrder = payload.gridColumns && payload.gridColumns.length
-    ? payload.gridColumns
-    : getDefaultSurveyGridOptions_();
+  var optionOrder = requireSurveyGridOptions_(payload.gridColumns, 'postProcessSymposiumLinksAndSurveySummary');
 
   var responsesData = loadSurveyResponses_(linkInputs.sheetsUrl, payload.question1, payload.question2);
   var gridCounts = buildGridCounts_(responsesData, optionOrder);
@@ -416,7 +414,7 @@ function loadSurveyResponses_(responsesSheetUrl, question1Title, question2Title)
 }
 
 function buildGridCounts_(responsesData, optionOrder) {
-  var options = optionOrder && optionOrder.length ? optionOrder.slice() : getDefaultSurveyGridOptions_();
+  var options = requireSurveyGridOptions_(optionOrder, 'buildGridCounts_');
   var optionTokens = [];
   for (var o = 0; o < options.length; o++) {
     optionTokens.push(normalizeSelectionToken_(options[o]));
@@ -554,15 +552,6 @@ function splitSelections_(value) {
 
 function normalizeSelectionToken_(value) {
   return String(value || '').toLowerCase().replace(/^\s+|\s+$/g, '').replace(/\s+/g, ' ');
-}
-
-function getDefaultSurveyGridOptions_() {
-  return [
-    'question a prior belief',
-    'talk to someone else',
-    'look for other resources',
-    'see new connections'
-  ];
 }
 
 function extractGoogleSpreadsheetId_(url) {
